@@ -93,7 +93,7 @@ cards = [
     ('법사위 60일 넘긴 대안', f"{R['b304']['육십일초과']}건", f"법사위 계류 대안 {R['b304']['건수']}건 중 · 1년 넘은 것 {R['b304']['일년초과']}건"),
     ('본회의 부의 후 미표결', f"{R['b312']['건수']}건", f"30일 넘게 대기 {R['b312']['삼십일초과']}건 · 1년 넘게 {R['b312']['일년초과']}건"),
     ('징계안 처리', f"{R['jing']['처리']} / {R['jing']['건수']}건", f"윤리특별위원회 회의록 {R['ethics_meetings']}건"),
-    ('본회의 무단결석', f"{n(pa['결석'])}건", f"집단 불참 {pa['집단불참일']}일에 {n(pa['집단결석'])}건 · 공개분 {dot(pa['기간'].split('~')[1])}까지"),
+    ('본회의 무단결석', f"{n(pa['결석'])}건", f"출결 기준일 {dot(pa['기간'].split('~')[1])} · 집단 불참 {pa['집단불참일']}일에 {n(pa['집단결석'])}건"),
 ]
 cards_html = ''.join(f'<div class="card"><div class="cl">{E(a)}</div><div class="cv">{E(b)}</div><div class="cs">{E(c)}</div></div>' for a, b, c in cards)
 
@@ -128,6 +128,7 @@ footer{{padding:24px 0 40px;font-size:13px;color:var(--mut)}}
 <h1>22대 국회, 일하는 국회 약속 지켰나</h1>
 <p>국회법이 정한 상임위원회·법안심사소위원회 회의 횟수, 법률안 처리, 징계안, 출결을 국회 공개자료로 직접 계산했습니다.</p>
 <p><b>기준일 {dot(M['기준일'])}</b> · 열린국회정보 Open API에서 매일 새로 받아 계산 (마지막 수집 {E(fetched)}) · 작성 서휘원(덕성여자대학교 정치외교학과 겸임교수)</p>
+<p><b>출결 기준일</b> 본회의 {dot(pa['기간'].split('~')[1])}(제{pa['회기'].split('~')[1]}회까지), 상임위 전체회의 {dot(ca['기간'].split('~')[1])} · 국회가 출결을 공개한 날까지이며, 출결은 자동 갱신 대상이 아닙니다.</p>
 <a class="btn" href="{xlsx}" download>엑셀 자료 내려받기</a>
 </div></header>
 <nav><div class="wrap"><a href="#meet">회의 개최</a><a href="#sub">법안소위별</a><a href="#bill">법률안</a><a href="#wait">법사위·본회의 대기</a><a href="#ethics">징계·체포</a><a href="#att">출결·세비</a><a href="#method">계산 방법</a></div></nav>
@@ -169,7 +170,7 @@ footer{{padding:24px 0 40px;font-size:13px;color:var(--mut)}}
 <h3>체포동의안 {R['arrest_n']}건</h3>{table(arrest)}
 </section>
 
-<section id="att"><h2>출결과 세비</h2>
+<section id="att"><h2>출결과 세비 <span style="font-size:14px;font-weight:400;color:var(--mut)">출결 기준일 본회의 {dot(pa['기간'].split('~')[1])} · 상임위 {dot(ca['기간'].split('~')[1])}</span></h2>
 <p class="lead">출결은 국회가 공개한 자료까지입니다. 본회의는 {dot(pa['기간'].split('~')[0])}~{dot(pa['기간'].split('~')[1])}(제{pa['회기'].replace('~', '~제')}회), 상임위 전체회의는 {dot(ca['기간'].split('~')[0])}~{dot(ca['기간'].split('~')[1])}입니다. 출결 자료는 공개되는 대로 따로 반영합니다.</p>
 <ul class="st">
 <li>본회의 출석률 {pa['출석률']}% (출장 포함 {pa['출석출장률']}%) · 무단결석 {n(pa['결석'])}건 중 한 정당 의원 절반 이상이 함께 빠진 집단 불참 {pa['집단불참일']}일의 결석이 {n(pa['집단결석'])}건</li>
