@@ -63,7 +63,7 @@ def fetch_all(ep, params, size=1000):
 # API 열 이름 → 내려받기 파일(엑셀)과 같은 한글 열 이름
 BILL_COLS = {'BILL_ID': '의안ID', 'BILL_NO': '의안번호', 'AGE': '대', 'BILL_NAME': '의안명(한글)', 'PROPOSER': '제안자',
              'PROPOSER_KIND': '제안자구분', 'PROPOSE_DT': '제안일', 'CURR_COMMITTEE': '소관위', 'COMMITTEE_DT': '소관위회부일',
-             'RST_PROPOSER': '대표발의자', 'LAW_PROC_RESULT_CD': '법사위처리결과', 'LAW_PROC_DT': '법사위처리일',
+             'RST_PROPOSER': '대표발의자', 'RST_MONA_CD': '대표발의자코드', 'LAW_PROC_RESULT_CD': '법사위처리결과', 'LAW_PROC_DT': '법사위처리일',
              'LAW_PRESENT_DT': '법사위상정일', 'LAW_SUBMIT_DT': '법사위회부일', 'CMT_PROC_RESULT_CD': '소관위처리결과',
              'CMT_PROC_DT': '소관위처리일', 'CMT_PRESENT_DT': '소관위상정일', 'PROC_DT': '의결일',
              'PROC_RESULT_CD': '본회의심의결과', 'LINK_URL': '링크'}
@@ -152,6 +152,39 @@ def meetings():
     base.to_csv(path, index=False)
 
 
+def votes():
+    """본회의 표결: 표결 의안 목록을 받고, 아직 받지 않은 의안만 의원별 표결을 받는다."""
+    print('본회의 표결 의안')
+    vb = pd.DataFrame(fetch_all('ncocpgfiaoituanbr', {'AGE': '22'}))
+    vb.to_csv(os.path.join(RAW, 'vote_bills.csv'), index=False)
+    path = os.path.join(RAW, 'votes.csv.gz')
+    old = pd.read_csv(path, dtype=str) if os.path.exists(path) else pd.DataFrame(columns=['BILL_ID'])
+    done = set(old['BILL_ID'])
+    todo = [b for b in vb['BILL_ID'] if b not in done]
+    print(f'  새로 받을 표결 {len(todo)}건')
+    keep = ['BILL_ID', 'BILL_NO', 'VOTE_DATE', 'MONA_CD', 'HG_NM', 'POLY_NM', 'RESULT_VOTE_MOD']
+    new = []
+    for i, bid in enumerate(todo):
+        total, code, rows = call('nojepdqqaweusdfbi', {'AGE': '22', 'BILL_ID': bid}, 1, 1000)
+        if rows:
+            new.append(pd.DataFrame(rows)[[c for c in keep if c in rows[0]]])
+        if i % 200 == 0:
+            print(f'  {i}/{len(todo)}')
+        time.sleep(0.1)
+    if new:
+        old = pd.concat([old] + new, ignore_index=True)
+    old.to_csv(path, index=False)
+
+
+def members():
+    print('국회의원 인적사항·이력')
+    m = pd.DataFrame(fetch_all('nwvrqwxyaytdsfvhu', {}))
+    m[[c for c in ['HG_NM', 'HJ_NM', 'MONA_CD', 'POLY_NM', 'ORIG_NM', 'ELECT_GBN_NM', 'JOB_RES_NM', 'CMIT_NM', 'CMITS', 'REELE_GBN_NM', 'UNITS']
+       if c in m.columns]].to_csv(os.path.join(RAW, 'members.csv'), index=False)
+    h = pd.DataFrame(fetch_all('nexgtxtmaamffofof', {}))
+    h.to_csv(os.path.join(RAW, 'member_hist.csv'), index=False)
+
+
 if __name__ == '__main__':
     if not KEY:
         sys.exit('ASSEMBLY_API_KEY 가 없습니다. 저장소 Settings → Secrets 에 인증키를 넣어 주세요.')
@@ -161,6 +194,8 @@ if __name__ == '__main__':
         sys.exit(f'국회 API 접속 시험 실패: {e}')
     bills()
     meetings()
+    members()
+    votes()
     json.dump({'fetched_at': pd.Timestamp.now(tz='Asia/Seoul').strftime('%Y-%m-%d %H:%M')},
               open(os.path.join(RAW, 'fetched.json'), 'w'), ensure_ascii=False)
     print('완료')

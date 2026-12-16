@@ -38,6 +38,8 @@ def table(df, pct=(), cls='', link=None, cut=None, num_cols=None):
             if isinstance(v, float) and pd.isna(v) or v is None or (isinstance(v, str) and v in ('nan', 'NaT')):
                 h.append('<td></td>'); continue
             if isinstance(v, pd.Timestamp): v = v.strftime('%Y-%m-%d')
+            if c in ('연도', '회기'):
+                h.append(f'<td>{int(v)}</td>'); continue
             if c in pct:
                 h.append(f'<td class="num" data-v="{float(v)}">{float(v):.1f}</td>')
             elif isinstance(v, (int, float)) and not isinstance(v, bool):
@@ -79,8 +81,6 @@ s2 = T['회의_22_소위요약'].copy(); s2['위원회'] = s2['위원회'].map(s
 cur = T['회의_22_이번달'].copy(); cur['위원회'] = cur['위원회'].map(short)
 bw = T['법률안_위원회별'][['소관위원회', '접수', '계류', '계류율(%)', '소관위 계류', '반영', '반영률(%)']]
 stage = R['bill22_stage']
-jing = T['징계안'][['제안일자', '의안명', '대상정당', '발의자', '발의정당', '인원', '심사진행상태', '의결결과']]
-arrest = T['체포동의안']
 pa = R['plen_att']; ca = R['cmt_att']
 sebi = T['세비'][['연도', '연액 합계', '특별활동비', '특별활동비 비중(%)']].sort_values('연도', ascending=False)
 b304 = T['법사위대기_대안']; b312 = T['본회의부의대기']
@@ -92,19 +92,46 @@ cards = [
     ('법률안 계류율', f"{b22['계류율']:.1f}%", f"{n(b22['접수'])}건 중 {n(b22['계류'])}건 · 21대 같은 시점 {b21['계류율']:.1f}%"),
     ('법사위 60일 넘긴 대안', f"{R['b304']['육십일초과']}건", f"법사위 계류 대안 {R['b304']['건수']}건 중 · 1년 넘은 것 {R['b304']['일년초과']}건"),
     ('본회의 부의 후 미표결', f"{R['b312']['건수']}건", f"30일 넘게 대기 {R['b312']['삼십일초과']}건 · 1년 넘게 {R['b312']['일년초과']}건"),
-    ('징계안 처리', f"{R['jing']['처리']} / {R['jing']['건수']}건", f"윤리특별위원회 회의록 {R['ethics_meetings']}건"),
+    ('하루 세비 대비 결석 감액', f"{R['sebi_day']['감액비율']}%", f"하루 세비 약 {n(R['sebi_day']['하루'])}원, 무단결석 감액 31,360원"),
     ('본회의 무단결석', f"{n(pa['결석'])}건", f"출결 기준일 {dot(pa['기간'].split('~')[1])} · 집단 불참 {pa['집단불참일']}일에 {n(pa['집단결석'])}건"),
 ]
 cards_html = ''.join(f'<div class="card"><div class="cl">{E(a)}</div><div class="cv">{E(b)}</div><div class="cs">{E(c)}</div></div>' for a, b, c in cards)
 
 stage_html = ''.join(f'<li><b>{E(k.replace("본회의 부의 대기", "소관위 통과 후 대안 처리 대기"))}</b> {n(v)}건</li>' for k, v in stage.items())
-xlsx = '22대_일하는국회_분석자료.xlsx'
+xlsx = '일하는국회_22대국회_분석자료.xlsx'
 fetched = FET.get('fetched_at', M['기준일'])
+
+
+sd = R['sebi_day']
+MCOLS = [('의원', 0), ('정당', 0), ('현직', 0), ('겸직·당직', 0), ('본회의 출석률(%)', 1), ('본회의 개인 무단결석', 0), ('본회의 무단결석', 0),
+         ('상임위 출석률(%)', 1), ('상임위 개인 무단결석', 0), ('표결 참여율(%)', 1), ('표결 불참', 0), ('대표발의', 0), ('가결', 0),
+         ('대안반영', 0), ('대표발의 성과율(%)', 1), ('선거구', 0), ('22대 활동 시작', 0)]
+memdf = T['의원별'].copy()
+for c_ in memdf.columns:
+    if memdf[c_].dtype.kind in 'fi': memdf[c_] = memdf[c_].astype(float)
+mem_records = json.loads(memdf.to_json(orient='records', force_ascii=False))
+parties = sorted(memdf['정당'].dropna().unique(), key=lambda x: -(memdf['정당'] == x).sum())
+vt = R.get('votes') or {}
+members_html = f"""
+<section id="members"><h2>의원별 출결·표결·대표발의</h2>
+<p class="lead">의원 {R['members_n']}명의 본회의·상임위 출석률, 본회의 표결 참여율, 대표발의 법률안의 처리 결과입니다. 순위가 아니라 찾아보기용 표이며, 머리글을 누르면 정렬됩니다.</p>
+<div class="warn">
+<b>읽기 전에</b> · 출결은 국회가 공개한 날까지(본회의 {dot(pa['기간'].split('~')[1])}, 상임위 {dot(ca['기간'].split('~')[1])})입니다.
+'개인 무단결석'은 소속 정당 의원 절반 이상이 함께 빠진 집단 불참을 뺀 결석입니다. 청가 사유는 공개되지 않습니다.
+장관 등 국무위원을 겸직했거나 당 대표·원내대표를 지낸 의원은 '겸직·당직'에 기간을 적었습니다. 임기 중간에 들어온 의원은 기록 수가 적습니다.
+표결 참여율은 본회의 표결(의안 {n(vt.get('표결건수', 0))}건, {E(str(vt.get('기간', '')))})에서 찬성·반대·기권 중 하나를 한 비율이고, 본회의장에 있어도 표결하지 않으면 불참입니다.
+대표발의 성과율 = (본회의 가결 + 대안 등에 반영되어 폐기) ÷ 대표발의 법률안. 공동 대표발의는 각자 1건으로 셉니다.
+</div>
+<div class="flt"><input id="mq" placeholder="의원 이름·선거구 검색" size="22"><select id="mp"><option value="">모든 정당</option>{''.join(f'<option>{E(x)}</option>' for x in parties)}</select>
+<label style="font-size:14px"><input type="checkbox" id="mc"> 현직만</label> <span id="mn" class="note"></span></div>
+<div class="tw"><table class="sortable" id="mt"><thead><tr>{''.join(f'<th>{E(c)}</th>' for c, _ in MCOLS)}</tr></thead><tbody></tbody></table></div>
+<button id="more" class="btn2">전체 보기</button>
+</section>"""
 
 page = f"""<!DOCTYPE html>
 <html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>22대 국회 일하는 국회 지표 | 매일 갱신</title>
-<meta name="description" content="22대 국회 상임위원회 회의 개최, 법안소위, 법률안 계류, 징계안, 출결을 국회 공개자료로 매일 계산합니다.">
+<title>일하는 국회 | 22대 국회</title>
+<meta name="description" content="22대 국회 상임위원회 회의 개최, 법안소위, 법률안 계류, 출결, 의원별 표결·대표발의를 국회 공개자료로 매일 계산합니다.">
 <style>
 :root{{--ink:#1d2430;--mut:#5b6573;--line:#e3e6ea;--bg:#f7f8fa;--acc:#1f4e79;--bar:#2f6fa8;--bg2:#dfe7f0;--warn:#b3261e}}
 *{{box-sizing:border-box}} body{{margin:0;font-family:'Pretendard','Noto Sans KR','Apple SD Gothic Neo','Malgun Gothic',sans-serif;color:var(--ink);background:#fff;line-height:1.6}}
@@ -121,17 +148,17 @@ section{{padding:28px 0 8px;border-bottom:1px solid var(--line)}} h2{{font-size:
 th{{background:var(--bg);position:sticky;top:0;cursor:pointer;font-weight:700;white-space:nowrap}} th:hover{{background:var(--bg2)}} td.num{{text-align:right;font-variant-numeric:tabular-nums}} td:first-child{{white-space:nowrap}}
 details{{margin:8px 0}} summary{{cursor:pointer;color:var(--acc);font-weight:700}}
 .chart{{width:100%;max-width:880px;height:auto}} .chart .fg{{fill:var(--bar)}} .chart .bg{{fill:var(--bg2)}} .chart .grid{{stroke:var(--line)}} .chart .ax{{font-size:11px;fill:var(--mut)}}
-.note{{font-size:13px;color:var(--mut)}} ul.st{{margin:4px 0 10px;padding-left:20px}}
+.note{{font-size:13px;color:var(--mut)}} .tab{{display:none}} .tab.on{{display:block}} nav a.on{{font-weight:800;border-bottom:3px solid var(--acc)}} nav a{{padding:4px 2px;font-size:15px}} .sub{{font-size:13px;color:var(--mut);margin:14px 0 0}} .sub a{{color:var(--acc)}} .flt{{display:flex;gap:8px;flex-wrap:wrap;margin:10px 0}} .flt input,.flt select{{padding:6px 8px;border:1px solid var(--line);border-radius:6px;font-size:14px}} #mt td:nth-child(2),#mt td:nth-child(3){{white-space:nowrap}} .btn2{{border:1px solid var(--acc);background:#fff;color:var(--acc);padding:6px 14px;border-radius:6px;cursor:pointer;font-size:14px}} .warn{{background:#fff7e6;border:1px solid #f0d9a8;border-radius:8px;padding:10px 14px;font-size:13.5px}} ul.st{{margin:4px 0 10px;padding-left:20px}}
 footer{{padding:24px 0 40px;font-size:13px;color:var(--mut)}}
 </style></head><body>
 <header><div class="wrap">
-<h1>22대 국회, 일하는 국회 약속 지켰나</h1>
-<p>국회법이 정한 상임위원회·법안심사소위원회 회의 횟수, 법률안 처리, 징계안, 출결을 국회 공개자료로 직접 계산했습니다.</p>
+<h1>일하는 국회</h1>
+<p>국회법이 정한 상임위원회·법안심사소위원회 회의 횟수, 법률안 처리, 출결과 세비, 의원별 의정활동을 국회 공개자료로 직접 계산했습니다.</p>
 <p><b>기준일 {dot(M['기준일'])}</b> · 열린국회정보 Open API에서 매일 새로 받아 계산 (마지막 수집 {E(fetched)}) · 작성 서휘원(덕성여자대학교 정치외교학과 겸임교수)</p>
 <p><b>출결 기준일</b> 본회의 {dot(pa['기간'].split('~')[1])}(제{pa['회기'].split('~')[1]}회까지), 상임위 전체회의 {dot(ca['기간'].split('~')[1])} · 국회가 출결을 공개한 날까지이며, 출결은 자동 갱신 대상이 아닙니다.</p>
 <a class="btn" href="{xlsx}" download>엑셀 자료 내려받기</a>
 </div></header>
-<nav><div class="wrap"><a href="#meet">회의 개최</a><a href="#sub">법안소위별</a><a href="#bill">법률안</a><a href="#wait">법사위·본회의 대기</a><a href="#ethics">징계·체포</a><a href="#att">출결·세비</a><a href="#method">계산 방법</a></div></nav>
+<nav><div class="wrap"><a href="#meet">회의 개최</a><a href="#sub">법안소위별</a><a href="#bill">법률안</a><a href="#wait">법사위·본회의 대기</a><a href="#att">출결과 세비</a><a href="#members">의원별</a><a href="#method">계산 방법</a></div></nav>
 <main class="wrap">
 <div class="cards">{cards_html}</div>
 
@@ -164,11 +191,7 @@ footer{{padding:24px 0 40px;font-size:13px;color:var(--mut)}}
 <details><summary>본회의 부의 후 미표결 법률안 {R['b312']['건수']}건 보기</summary>{table(b312)}</details>
 </section>
 
-<section id="ethics"><h2>징계안·체포동의안</h2>
-<p class="lead">22대 국회에 제출된 국회의원 징계안은 {R['jing']['건수']}건이고 처리된 것은 {R['jing']['처리']}건입니다. 징계안을 심사하는 윤리특별위원회의 22대 회의록은 {R['ethics_meetings']}건입니다.</p>
-<details open><summary>징계안 {R['jing']['건수']}건</summary>{table(jing)}</details>
-<h3>체포동의안 {R['arrest_n']}건</h3>{table(arrest)}
-</section>
+
 
 <section id="att"><h2>출결과 세비 <span style="font-size:14px;font-weight:400;color:var(--mut)">출결 기준일 본회의 {dot(pa['기간'].split('~')[1])} · 상임위 {dot(ca['기간'].split('~')[1])}</span></h2>
 <p class="lead">출결은 국회가 공개한 자료까지입니다. 본회의는 {dot(pa['기간'].split('~')[0])}~{dot(pa['기간'].split('~')[1])}(제{pa['회기'].replace('~', '~제')}회), 상임위 전체회의는 {dot(ca['기간'].split('~')[0])}~{dot(ca['기간'].split('~')[1])}입니다. 출결 자료는 공개되는 대로 따로 반영합니다.</p>
@@ -178,19 +201,35 @@ footer{{padding:24px 0 40px;font-size:13px;color:var(--mut)}}
 </ul>
 <h3>본회의 정당별</h3>{table(T['본회의_정당별'][['정당', '의원수', '연인원', '출석', '무단결석', '청가', '출장', '집단불참결석', '개인결석', '출석률(%)']], pct=('출석률(%)',))}
 <h3>국회의원 수당 등 연액</h3>{table(sebi, pct=('특별활동비 비중(%)',))}
-<p class="note">무단결석(청가서·결석신고서 없는 결석) 시 깎이는 것은 회기 중 하루 31,360원인 특별활동비뿐입니다(국회법 제32조②).</p>
+<p class="note">{sd["연도"]}년 수당 등 연액 {n(sd["연액"])}원을 365일로 나누면 하루 약 {n(sd["하루"])}원입니다. 무단결석(청가서·결석신고서 없는 결석) 때 깎이는 돈은 회기 중 특별활동비 하루 31,360원뿐으로, 하루 보수의 {sd["감액비율"]}%입니다(국회법 제32조②).</p>
 </section>
 
+{members_html}
 <section id="method"><h2>계산 방법</h2>
 <ul class="st note">
 <li>대상 위원회: 국회운영·정보·여성가족(성평등가족)위원회를 뺀 14개 상임위(국회법 제49조의2③, 제57조⑥ 단서). 기획재정→재정경제기획, 환경노동→기후에너지환경노동은 한 위원회로 이었습니다.</li>
 <li>회의 횟수는 「회의록별 상세정보」의 회의록을 한 건씩 센 것입니다. 회의록이 늦게 올라오면 최근 며칠 숫자는 나중에 늘 수 있습니다.</li>
 <li>법률안 처리 = 원안·수정가결, 대안반영폐기, 수정안반영폐기, 부결, 폐기, 철회. 반영률 = 가결 + 대안·수정안 반영.</li>
 <li>자료: 열린국회정보 Open API(회의록별 상세정보, 법률안 심사 및 처리, 의안정보 통합), 국회 본회의·상임위원회 출결현황, 국회의원 수당 지급기준. 계산 코드는 이 저장소에 공개돼 있습니다.</li>
-</ul></section>
+</ul>
+<h3 style="font-size:16px;margin:18px 0 6px">매일 자동으로 갱신되는 자료와 그렇지 않은 자료</h3>
+<p class="note">회의 개최 횟수, 법률안 접수·처리, 법사위·본회의 대기 법안, 의원 인적사항과 소속 위원회, 본회의 표결, 대표발의 성과는 매일 아침 열린국회정보 Open API에서 새로 받아 계산합니다. 반면 Open API로 제공되지 않는 자료는 국회가 공개한 파일을 작성자가 직접 내려받아 반영하기 때문에 갱신이 늦을 수 있습니다. 본회의 출결현황은 회기가 끝난 뒤 회기별로 공개되고, 상임위원회 출결현황은 월별로 공개되며, 국회의원 수당 지급기준(세비)은 해마다 연초에 바뀝니다. 회기 목록도 새 회기가 열릴 때 직접 추가합니다. 새 연도 세비가 반영되기 전에는 가장 최근 연도 기준으로 계산합니다.</p>
+</section>
 </main>
-<footer><div class="wrap">인용 시 출처: 서휘원(덕성여자대학교 정치외교학과 겸임교수), 「22대 국회 일하는 국회 지표」, 기준일 {dot(M['기준일'])}.</div></footer>
+<footer><div class="wrap">인용 시 출처: 서휘원(덕성여자대학교 정치외교학과 겸임교수), 「일하는 국회」, 기준일 {dot(M['기준일'])}.</div></footer>
 <script>
+
+const MEM={json.dumps(mem_records, ensure_ascii=False)};
+function fmt(v,d){{return (v===null||v===undefined||v==='')?'':(typeof v==='number'?(d?v.toFixed(d):v.toLocaleString()):v);}}
+function drawMem(){{
+ const q=document.getElementById('mq').value.trim(); const pt=document.getElementById('mp').value; const cur=document.getElementById('mc').checked;
+ const rows=MEM.filter(r=>(!q||r['의원'].includes(q)||(r['선거구']||'').includes(q))&&(!pt||r['정당']===pt)&&(!cur||r['현직']==='현직'));
+ const cols={json.dumps(MCOLS, ensure_ascii=False)};
+ const tb=document.querySelector('#mt tbody'); const lim=(q||pt||cur||window.__all)?rows.length:20; tb.innerHTML=rows.slice(0,lim).map(r=>'<tr>'+cols.map(([c,d])=>typeof r[c]==='number'?`<td class="num" data-v="${{r[c]}}">${{fmt(r[c],d)}}</td>`:`<td>${{fmt(r[c])}}</td>`).join('')+'</tr>').join('');
+ document.getElementById('mn').textContent=rows.length+'명'+(lim<rows.length?' 중 '+lim+'명 표시':''); document.getElementById('more').style.display=lim<rows.length?'inline-block':'none';
+}}
+['mq','mp','mc'].forEach(id=>document.getElementById(id).addEventListener('input',drawMem)); document.getElementById('more').addEventListener('click',()=>{{window.__all=true;drawMem();}}); drawMem();
+
 document.querySelectorAll('table.sortable th').forEach((th,i)=>th.addEventListener('click',()=>{{
  const tb=th.closest('table').tBodies[0]; const rows=[...tb.rows]; const asc=th.dataset.s!=='a'; th.dataset.s=asc?'a':'d';
  rows.sort((a,b)=>{{const x=a.cells[i],y=b.cells[i]; const xv=x.dataset.v,yv=y.dataset.v;
@@ -198,6 +237,7 @@ document.querySelectorAll('table.sortable th').forEach((th,i)=>th.addEventListen
  rows.forEach(r=>tb.appendChild(r));}}));
 </script>
 </body></html>"""
+page = page.replace('{members_html}', members_html)
 open(os.path.join(SITE, 'index.html'), 'w', encoding='utf-8').write(page)
 json.dump(R, open(os.path.join(SITE, 'figures.json'), 'w'), ensure_ascii=False, indent=1)
 print('site ok')
