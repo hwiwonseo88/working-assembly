@@ -271,7 +271,8 @@ bm['대표발의 성과율(%)'] = ((bm['가결'] + bm['대안반영']) / bm['대
 # 본회의 표결 참여
 vp = os.path.join(RAW, 'votes.csv.gz')
 if os.path.exists(vp):
-    v = pd.read_csv(vp, dtype=str); v = v[v['VOTE_DATE'].str[:10] <= CUT_S]
+    v = pd.read_csv(vp, dtype=str); d8 = v['VOTE_DATE'].str.replace(r'\D', '', regex=True).str[:8]
+    v['VOTE_DATE'] = d8.str[:4] + '-' + d8.str[4:6] + '-' + d8.str[6:8]; v = v[v['VOTE_DATE'] <= CUT_S]
     v['의원'] = [code2disp.get(c_, n_) for c_, n_ in zip(v['MONA_CD'], v['HG_NM'])]
     vm = v.groupby('의원')['RESULT_VOTE_MOD'].agg(표결_대상='size', 찬성=lambda q: (q == '찬성').sum(), 반대=lambda q: (q == '반대').sum(),
                                                기권=lambda q: (q == '기권').sum(), 불참=lambda q: (q == '불참').sum())
