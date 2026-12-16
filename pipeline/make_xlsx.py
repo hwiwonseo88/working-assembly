@@ -249,4 +249,4 @@ for c,w in zip('ABCD',[38,20,20,40]): ws.column_dimensions[c].width=w
 ws=sheet('의원별'); title(ws,'의원별 출결·표결·대표발의',f"출결은 공개분(본회의 {PA['기간'].split('~')[1]}, 상임위 {CA['기간'].split('~')[1]}). 개인 무단결석 = 집단 불참을 뺀 무단결석. 표결 참여율 = 찬성·반대·기권 ÷ 표결 대상. 대표발의 성과율 = (가결+대안반영) ÷ 대표발의. 청가 사유는 비공개")
 r=table(ws,T['의원별'],4,pct_cols=('본회의 출석률(%)','상임위 출석률(%)','표결 참여율(%)','대표발의 성과율(%)')); autow(ws)
 
-wb.save(os.path.join(OUT,'site','일하는국회_22대국회_분석자료.xlsx')); print('saved')
+wb.save(os.path.join(OUT,'일하는국회_22대국회_분석자료.xlsx')); print('saved')

@@ -91,6 +91,11 @@ R['meta']['회의록_마지막'] = str(d[d['dn'] == 22]['회의일자'].max())
 p = d[d['회의종류'] == '국회본회의 회의록']
 for dn in (21, 22):
     x = p[(p['dn'] == dn) & (p['회의일자'] <= CUT_S)]; R[f'plen{dn}'] = dict(본회의=len(x), 월별=x.groupby('ym').size().to_dict())
+d22 = d[(d['dn'] == 22) & (d['회의일자'] <= CUT_S)]
+cm22 = d22[d22['회의종류'] == '상임위원회 회의록']
+R['meet_basic'] = dict(본회의=int((d22['회의종류'] == '국회본회의 회의록').sum()), 상임위_전체회의=int(cm22['소위원회명'].isna().sum()),
+                       상임위_소위=int(cm22['소위원회명'].notna().sum()), 법안소위=int(c[(c['dn'] == 22) & (c['회의일자'] <= CUT_S)]['slot'].notna().sum()),
+                       특위=int(d22['회의종류'].fillna('').str.contains('특별위원회').sum()), 기간=f"2024-05-30~{CUT_S}")
 T['회기'] = pd.read_csv(os.path.join(SEED, 'sessions.csv'))[['대수', '회기', '종류', '회기시작일', '회기종료일', '일수']]
 
 # ---------- 법률안 ----------
@@ -249,6 +254,13 @@ pm = P.groupby('의원').agg(본회의_기록=('상태', 'size'), 본회의_출�
                          본회의_집단불참결석=('집단결석', 'sum'))
 pm['본회의 출석률(%)'] = (pm['본회의_출석'] / pm['본회의_기록'] * 100).round(1)
 pm['본회의 개인 무단결석'] = pm['본회의_무단결석'] - pm['본회의_집단불참결석']
+def day_pay(dt):
+    y_ = str(dt)[:4]; y_ = y_ if y_ in R['sebi'] else max(R['sebi'])
+    return R['sebi'][y_] / 365 - 31360
+P['결석세비'] = np.where(P['상태'] == '결석', [day_pay(x) for x in P['date']], 0.0)
+pm['결석일 받은 세비(원)'] = P.groupby('의원')['결석세비'].sum().round(-3)
+R['sebi_absent'] = dict(합계=int(P['결석세비'].sum()), 결석=int((P['상태'] == '결석').sum()),
+                        개인=int(P.loc[~P['집단결석'], '결석세비'].sum()), 집단=int(P.loc[P['집단결석'], '결석세비'].sum()))
 Cm = m.copy(); Cm['의원'] = Cm['의원'].map(att_disp(Cm['의원'].unique()))
 cmm = Cm.groupby('의원').agg(상임위_기록=('상태', 'size'), 상임위_출석=('상태', lambda q: (q == '출석').sum()),
                            상임위_무단결석=('상태', lambda q: (q == '결석').sum()), 상임위_청가=('상태', lambda q: (q == '청가').sum()),
@@ -274,14 +286,25 @@ if os.path.exists(vp):
     v = pd.read_csv(vp, dtype=str); d8 = v['VOTE_DATE'].str.replace(r'\D', '', regex=True).str[:8]
     v['VOTE_DATE'] = d8.str[:4] + '-' + d8.str[4:6] + '-' + d8.str[6:8]; v = v[v['VOTE_DATE'] <= CUT_S]
     v['의원'] = [code2disp.get(c_, n_) for c_, n_ in zip(v['MONA_CD'], v['HG_NM'])]
-    vm = v.groupby('의원')['RESULT_VOTE_MOD'].agg(표결_대상='size', 찬성=lambda q: (q == '찬성').sum(), 반대=lambda q: (q == '반대').sum(),
-                                               기권=lambda q: (q == '기권').sum(), 불참=lambda q: (q == '불참').sum())
-    vm['표결 참여율(%)'] = ((vm['찬성'] + vm['반대'] + vm['기권']) / vm['표결_대상'] * 100).round(1)
+    v['참여'] = v['RESULT_VOTE_MOD'].isin(['찬성', '반대', '기권']); v['불참'] = v['RESULT_VOTE_MOD'] == '불참'
+    gv = v.groupby(['BILL_ID', 'POLY_NM'])['불참'].agg(['size', 'sum']).reset_index()
+    cv = gv[(gv['size'] >= 10) & (gv['sum'] / gv['size'] >= 0.5)]; ck = set(zip(cv['BILL_ID'], cv['POLY_NM']))
+    v['집단불참'] = v['불참'] & np.array([(b_, p_) in ck for b_, p_ in zip(v['BILL_ID'], v['POLY_NM'])], dtype=bool)
+    vm = v.groupby('의원').agg(표결_대상=('참여', 'size'), 참여=('참여', 'sum'), 불참=('불참', 'sum'), 집단불참=('집단불참', 'sum'))
+    vm['표결 참여율(%)'] = (vm['참여'] / vm['표결_대상'] * 100).round(1)
+    vm['집단 불참 제외 참여율(%)'] = (vm['참여'] / (vm['표결_대상'] - vm['집단불참']).replace(0, np.nan) * 100).round(1)
+    vp_ = v.groupby('POLY_NM').agg(의원수=('MONA_CD', 'nunique'), 표결_연인원=('참여', 'size'), 참여=('참여', 'sum'), 불참=('불참', 'sum'), 집단불참=('집단불참', 'sum'))
+    vp_['참여율(%)'] = (vp_['참여'] / vp_['표결_연인원'] * 100).round(1)
+    vp_['집단 불참 제외 참여율(%)'] = (vp_['참여'] / (vp_['표결_연인원'] - vp_['집단불참']) * 100).round(1)
+    T['표결_정당별'] = vp_.sort_values('표결_연인원', ascending=False).reset_index().rename(columns={'POLY_NM': '정당', '표결_연인원': '표결 연인원', '집단불참': '집단 불참'})
+    T['표결_집단불참'] = cv.rename(columns={'POLY_NM': '정당', 'size': '소속 의원', 'sum': '불참'})
     R['votes'] = dict(표결건수=int(v['BILL_ID'].nunique()), 기간=f"{v['VOTE_DATE'].min()[:10]}~{v['VOTE_DATE'].max()[:10]}",
-                      전체참여율=round(v['RESULT_VOTE_MOD'].isin(['찬성', '반대', '기권']).mean() * 100, 1))
+                      전체참여율=round(v['참여'].mean() * 100, 1), 집단불참=int(v['집단불참'].sum()), 집단불참_표결=int(cv['BILL_ID'].nunique()),
+                      집단제외참여율=round(v['참여'].sum() / (len(v) - v['집단불참'].sum()) * 100, 1),
+                      집단불참_정당=cv.groupby('POLY_NM')['BILL_ID'].nunique().to_dict())
     vm.index.name = '의원'
 else:
-    vm = pd.DataFrame(columns=['표결_대상', '찬성', '반대', '기권', '불참', '표결 참여율(%)']); vm.index.name = '의원'; R['votes'] = None
+    vm = pd.DataFrame(columns=['표결_대상', '참여', '불참', '집단불참', '표결 참여율(%)', '집단 불참 제외 참여율(%)']); vm.index.name = '의원'; R['votes'] = None
 hp = os.path.join(RAW, 'member_hist.csv'); start = {}
 if os.path.exists(hp):
     h = pd.read_csv(hp, dtype=str); h = h[h['PROFILE_SJ'].fillna('').str.startswith('제22대')]
@@ -299,18 +322,22 @@ mem['22대 활동 시작'] = mem['의원'].map(start)
 roles_p = os.path.join(SEED, 'roles.csv')
 if os.path.exists(roles_p):
     ro = pd.read_csv(roles_p, dtype=str).fillna('')
-    mem['겸직·당직'] = mem['의원'].map(ro.groupby('의원').apply(lambda t: '; '.join(f"{r['역할']}({r['시작']}~{r['끝']})" for _, r in t.iterrows())))
+    ym_ = lambda x: x[:7].replace('-', '.') if x else ''
+    mem['겸직·당직'] = mem['의원'].map(ro.groupby('의원').apply(lambda t: ' / '.join(f"{r['역할']}({ym_(r['시작'])}~{ym_(r['끝'])})" for _, r in t.iterrows())))
 else:
     mem['겸직·당직'] = ''
-mem = (mem.merge(pm[['본회의 출석률(%)', '본회의_무단결석', '본회의 개인 무단결석', '본회의_청가', '본회의_기록']].reset_index(), on='의원', how='left')
+mem = (mem.merge(pm[['본회의 출석률(%)', '본회의_무단결석', '본회의 개인 무단결석', '본회의_청가', '본회의_기록', '결석일 받은 세비(원)']].reset_index(), on='의원', how='left')
           .merge(cmm[['상임위 출석률(%)', '상임위_무단결석', '상임위 개인 무단결석', '상임위_청가', '상임위_기록']].reset_index(), on='의원', how='left')
-          .merge(vm[['표결 참여율(%)', '표결_대상', '불참']].reset_index(), on='의원', how='left')
+          .merge(vm[['표결 참여율(%)', '집단 불참 제외 참여율(%)', '표결_대상', '불참', '집단불참']].reset_index(), on='의원', how='left')
           .merge(bm.reset_index(), on='의원', how='left'))
 mem = mem.rename(columns={'본회의_무단결석': '본회의 무단결석', '본회의_청가': '본회의 청가', '본회의_기록': '본회의 기록일',
                           '상임위_무단결석': '상임위 무단결석', '상임위_청가': '상임위 청가', '상임위_기록': '상임위 기록',
-                          '표결_대상': '표결 대상', '불참': '표결 불참'})
+                          '표결_대상': '표결 대상', '불참': '표결 불참', '집단불참': '표결 집단 불참'})
 for c_ in ['대표발의', '가결', '대안반영', '계류']: mem[c_] = mem[c_].fillna(0).astype(int)
 T['의원별'] = mem; R['members_n'] = len(mem)
+gp = mem.groupby('정당').agg(의원수=('의원', 'size'), 대표발의=('대표발의', 'sum'), 가결=('가결', 'sum'), 대안반영=('대안반영', 'sum'), 계류=('계류', 'sum'))
+gp['1인당 대표발의'] = (gp['대표발의'] / gp['의원수']).round(1); gp['대표발의 성과율(%)'] = ((gp['가결'] + gp['대안반영']) / gp['대표발의'].replace(0, np.nan) * 100).round(1)
+T['입법_정당별'] = gp.sort_values('의원수', ascending=False).reset_index()
 
 pd.to_pickle(T, os.path.join(OUT, 'tables.pkl'))
 json.dump(R, open(os.path.join(OUT, 'figures.json'), 'w'), ensure_ascii=False, indent=1, default=lambda o: o.item() if hasattr(o, 'item') else str(o))
