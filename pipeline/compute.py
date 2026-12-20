@@ -194,7 +194,7 @@ T['위원회_집단불참'] = cb.sort_values('date').rename(columns={'위': '위
 for key, col in [('위원회_출결_위원회별', '위'), ('위원회_출결_정당별', '정당')]:
     t = m.groupby(col).agg(기록=('상태', 'size'), 출석=('상태', lambda q: (q == '출석').sum()), 무단결석=('상태', lambda q: (q == '결석').sum()),
                            청가=('상태', lambda q: (q == '청가').sum()), 집단불참결석=('집단결석', 'sum'))
-    t['출석률(%)'] = (t['출석'] / t['기록'] * 100).round(1); t['개인결석률(%)'] = ((t['무단결석'] - t['집단불참결석']) / t['기록'] * 100).round(2)
+    t['개인결석'] = t['무단결석'] - t['집단불참결석']; t['출석률(%)'] = (t['출석'] / t['기록'] * 100).round(1); t['개인결석률(%)'] = ((t['무단결석'] - t['집단불참결석']) / t['기록'] * 100).round(2)
     T[key] = t.sort_values('기록', ascending=False).reset_index()
 
 # ---------- 징계안·체포동의안 ----------
@@ -257,16 +257,20 @@ pm['본회의 개인 무단결석'] = pm['본회의_무단결석'] - pm['본회�
 def day_pay(dt):
     y_ = str(dt)[:4]; y_ = y_ if y_ in R['sebi'] else max(R['sebi'])
     return R['sebi'][y_] / 365 - 31360
-P['결석세비'] = np.where(P['상태'] == '결석', [day_pay(x) for x in P['date']], 0.0)
-pm['결석일 받은 세비(원)'] = P.groupby('의원')['결석세비'].sum().round(-3)
-R['sebi_absent'] = dict(합계=int(P['결석세비'].sum()), 결석=int((P['상태'] == '결석').sum()),
-                        개인=int(P.loc[~P['집단결석'], '결석세비'].sum()), 집단=int(P.loc[P['집단결석'], '결석세비'].sum()))
 Cm = m.copy(); Cm['의원'] = Cm['의원'].map(att_disp(Cm['의원'].unique()))
 cmm = Cm.groupby('의원').agg(상임위_기록=('상태', 'size'), 상임위_출석=('상태', lambda q: (q == '출석').sum()),
                            상임위_무단결석=('상태', lambda q: (q == '결석').sum()), 상임위_청가=('상태', lambda q: (q == '청가').sum()),
                            상임위_집단불참결석=('집단결석', 'sum'))
 cmm['상임위 출석률(%)'] = (cmm['상임위_출석'] / cmm['상임위_기록'] * 100).round(1)
 cmm['상임위 개인 무단결석'] = cmm['상임위_무단결석'] - cmm['상임위_집단불참결석']
+# 무단결석한 날: 본회의든 상임위든 무단결석이 있는 날을 하루씩만 센다(감액은 결석 일수 기준, 국회법 제32조②)
+AB = pd.concat([P.loc[P['상태'] == '결석', ['의원', 'date', '집단결석']], Cm.loc[Cm['상태'] == '결석', ['의원', 'date', '집단결석']]])
+AD = AB.groupby(['의원', 'date'])['집단결석'].all().reset_index().rename(columns={'집단결석': '집단'})
+AD['세비'] = [day_pay(x) for x in AD['date']]
+dm = AD.groupby('의원').agg(무단결석일=('date', 'size'), 세비=('세비', 'sum'))
+dm['무단결석일 받은 세비(원)'] = dm['세비'].round(-3)
+R['sebi_absent'] = dict(합계=int(AD['세비'].sum()), 일수=int(len(AD)), 집단일=int(AD['집단'].sum()),
+                        개인=int(AD.loc[~AD['집단'], '세비'].sum()), 집단=int(AD.loc[AD['집단'], '세비'].sum()))
 # 대표발의 성과(공동 대표발의는 각자에게 1건씩). 의원코드가 있으면 코드로 사람을 가린다.
 rb = s22[s22['제안자구분'] == '의원'][['대표발의자', '결과'] + (['대표발의자코드'] if '대표발의자코드' in s22 else [])].copy()
 rows = []
@@ -326,14 +330,17 @@ if os.path.exists(roles_p):
     mem['겸직·당직'] = mem['의원'].map(ro.groupby('의원').apply(lambda t: ' / '.join(f"{r['역할']}({ym_(r['시작'])}~{ym_(r['끝'])})" for _, r in t.iterrows())))
 else:
     mem['겸직·당직'] = ''
-mem = (mem.merge(pm[['본회의 출석률(%)', '본회의_무단결석', '본회의 개인 무단결석', '본회의_청가', '본회의_기록', '결석일 받은 세비(원)']].reset_index(), on='의원', how='left')
+mem = (mem.merge(pm[['본회의 출석률(%)', '본회의_무단결석', '본회의 개인 무단결석', '본회의_청가', '본회의_기록']].reset_index(), on='의원', how='left')
           .merge(cmm[['상임위 출석률(%)', '상임위_무단결석', '상임위 개인 무단결석', '상임위_청가', '상임위_기록']].reset_index(), on='의원', how='left')
+          .merge(dm[['무단결석일', '무단결석일 받은 세비(원)']].reset_index(), on='의원', how='left')
           .merge(vm[['표결 참여율(%)', '집단 불참 제외 참여율(%)', '표결_대상', '불참', '집단불참']].reset_index(), on='의원', how='left')
           .merge(bm.reset_index(), on='의원', how='left'))
 mem = mem.rename(columns={'본회의_무단결석': '본회의 무단결석', '본회의_청가': '본회의 청가', '본회의_기록': '본회의 기록일',
                           '상임위_무단결석': '상임위 무단결석', '상임위_청가': '상임위 청가', '상임위_기록': '상임위 기록',
                           '표결_대상': '표결 대상', '불참': '표결 불참', '집단불참': '표결 집단 불참'})
 for c_ in ['대표발의', '가결', '대안반영', '계류']: mem[c_] = mem[c_].fillna(0).astype(int)
+has_att = mem['본회의 기록일'].notna() | mem['상임위 기록'].notna()
+mem.loc[has_att, '무단결석일'] = mem.loc[has_att, '무단결석일'].fillna(0); mem.loc[has_att, '무단결석일 받은 세비(원)'] = mem.loc[has_att, '무단결석일 받은 세비(원)'].fillna(0)
 T['의원별'] = mem; R['members_n'] = len(mem)
 gp = mem.groupby('정당').agg(의원수=('의원', 'size'), 대표발의=('대표발의', 'sum'), 가결=('가결', 'sum'), 대안반영=('대안반영', 'sum'), 계류=('계류', 'sum'))
 gp['1인당 대표발의'] = (gp['대표발의'] / gp['의원수']).round(1); gp['대표발의 성과율(%)'] = ((gp['가결'] + gp['대안반영']) / gp['대표발의'].replace(0, np.nan) * 100).round(1)
