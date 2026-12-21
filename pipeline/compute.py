@@ -8,7 +8,12 @@ RAW = os.path.join(ROOT, 'data', 'raw'); SEED = os.path.join(ROOT, 'data', 'seed
 os.makedirs(OUT, exist_ok=True)
 R, T = {}, {}
 
-CUT = pd.Timestamp(os.environ.get('CUT_DATE') or pd.Timestamp.now(tz='Asia/Seoul').strftime('%Y-%m-%d'))
+def _fetched_day():
+    try:
+        return json.load(open(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'data', 'raw', 'fetched.json')))['fetched_at'][:10]
+    except Exception:
+        return None
+CUT = pd.Timestamp(os.environ.get('CUT_DATE') or _fetched_day() or pd.Timestamp.now(tz='Asia/Seoul').strftime('%Y-%m-%d'))
 CUT_S = CUT.strftime('%Y-%m-%d')
 LAST_MONTH = (CUT.to_period('M') - 1).strftime('%Y-%m')      # 끝난 달까지만 월 단위 판정
 CUR_MONTH = CUT.strftime('%Y-%m')
@@ -115,8 +120,9 @@ def snap(x, cut):
     x = x[x['제안일'] <= cut].copy()
     done = x['의결일'].notna() & (x['의결일'] <= cut) & x['본회의심의결과'].notna()
     x['결과'] = np.where(done, x['본회의심의결과'], '계류')
-    st = np.select([x['소관위회부일'].isna() | (x['소관위회부일'] > cut),
-                    x['소관위처리일'].isna() | (x['소관위처리일'] > cut),
+    cm_ = x['제안자구분'] == '위원장'  # 위원장안은 위원회가 직접 낸 안이라 회부·소관위 심사 단계가 없다
+    st = np.select([~cm_ & (x['소관위회부일'].isna() | (x['소관위회부일'] > cut)),
+                    ~cm_ & (x['소관위처리일'].isna() | (x['소관위처리일'] > cut)),
                     x['법사위회부일'].notna() & (x['법사위회부일'] <= cut) & (x['법사위처리일'].isna() | (x['법사위처리일'] > cut))],
                    ['소관위 미회부', '소관위 계류', '법사위 계류'], '본회의 부의 대기')
     x['계류단계'] = np.where(x['결과'] == '계류', st, '')
@@ -137,14 +143,23 @@ def bs(x):
 R['bill22'] = bs(s22); R['bill21same'] = bs(s21); R['bill21final'] = bs(f21)
 R['bill_cut'] = [CUT_S, str(cut21.date())]; R['bill_days'] = days
 R['bill22_stage'] = s22[s22['결과'] == '계류']['계류단계'].value_counts().to_dict()
+_p = s22[s22['결과'] == '계류']
+R['bill22_flow'] = dict(접수=len(s22), 미회부=int((_p['계류단계'] == '소관위 미회부').sum()),
+    미상정=int(((_p['계류단계'] == '소관위 계류') & _p['소관위상정일'].isna()).sum()),
+    상정후=int(((_p['계류단계'] == '소관위 계류') & _p['소관위상정일'].notna()).sum()),
+    법사위=int((_p['계류단계'] == '법사위 계류').sum()), 본회의대기=int((_p['계류단계'] == '본회의 부의 대기').sum()),
+    반영=int(s22['결과'].isin(PASS | REFL).sum()), 기타=int(((s22['결과'] != '계류') & ~s22['결과'].isin(PASS | REFL)).sum()),
+    기타내역=s22.loc[(s22['결과'] != '계류') & ~s22['결과'].isin(PASS | REFL), '결과'].value_counts().to_dict())
 pend = s22[s22['결과'] == '계류']; age = (CUT - pend['제안일']).dt.days
 R['bill22_age'] = dict(일년초과=int((age > 365).sum()), 이년초과=int((age > 730).sum()),
                        미상정=int((pend['계류단계'].eq('소관위 계류') & pend['소관위상정일'].isna()).sum()))
 g = s22.groupby('제안자구분').apply(lambda t: pd.Series({'접수': len(t), '가결': int(t['결과'].isin(PASS).sum()),
                                                       '반영': int(t['결과'].isin(PASS | REFL).sum()), '계류': int((t['결과'] == '계류').sum())}))
+g['철회 등'] = g['접수'] - g['반영'] - g['계류']
 g['계류율(%)'] = (g['계류'] / g['접수'] * 100).round(1); g['반영률(%)'] = (g['반영'] / g['접수'] * 100).round(1); T['법률안_제안자별'] = g.reset_index()
 w = s22.groupby('위').apply(lambda t: pd.Series({'접수': len(t), '계류': int((t['결과'] == '계류').sum()),
                                                '소관위 계류': int((t['계류단계'] == '소관위 계류').sum()), '반영': int(t['결과'].isin(PASS | REFL).sum())}))
+w['철회 등'] = w['접수'] - w['반영'] - w['계류']
 w['계류율(%)'] = (w['계류'] / w['접수'] * 100).round(1); w['반영률(%)'] = (w['반영'] / w['접수'] * 100).round(1)
 T['법률안_위원회별'] = w.sort_values('계류율(%)', ascending=False).reset_index().rename(columns={'위': '소관위원회'})
 T['법률안_비교'] = pd.DataFrame({'22대': R['bill22'], '21대 같은 시점': R['bill21same'], '21대 최종': R['bill21final']})
@@ -176,10 +191,14 @@ R['plen_att'] = dict(회의일=int(a['date'].nunique()), 연인원=n, **{kk: int
                      집단결석=int(ab['집단'].sum()), 개인결석=int((~ab['집단']).sum()), 개인결석률=round((~ab['집단']).sum() / n * 100, 2),
                      감액추정=int(len(ab) * 31360), 기간=f"{a['date'].min()}~{a['date'].max()}", 회기=f"{a['회기'].min()}~{a['회기'].max()}")
 T['본회의_집단불참일'] = big.rename(columns={'k': '회의', 'date': '날짜', 'n': '소속 의원 수', '결석': '무단결석', 'r': '결석 비율'})
-pa = a.groupby('정당').agg(의원수=('의원', 'nunique'), 연인원=('상태', 'size'), 출석=('상태', lambda q: (q == '출석').sum()),
-                         무단결석=('상태', lambda q: (q == '결석').sum()), 청가=('상태', lambda q: (q == '청가').sum()),
-                         출장=('상태', lambda q: (q == '출장').sum()), 집단불참결석=('집단결석', 'sum'))
-pa['개인결석'] = pa['무단결석'] - pa['집단불참결석']; pa['출석률(%)'] = (pa['출석'] / pa['연인원'] * 100).round(1)
+def party_att(df, nm):
+    t = df.groupby(nm).agg(의원수=('의원', 'nunique'), 연인원=('상태', 'size'), 출석=('상태', lambda q: (q == '출석').sum()),
+                         출장=('상태', lambda q: (q == '출장').sum()), 청가=('상태', lambda q: (q == '청가').sum()),
+                         결석신고서=('상태', lambda q: (q == '결석신고서').sum()), 무단결석=('상태', lambda q: (q == '결석').sum()),
+                         집단불참결석=('집단결석', 'sum'))
+    t['개인결석'] = t['무단결석'] - t['집단불참결석']; t['출석률(%)'] = (t['출석'] / t['연인원'] * 100).round(1)
+    return t
+pa = party_att(a, '정당')
 T['본회의_정당별'] = pa.sort_values('연인원', ascending=False).reset_index()
 
 # ---------- 상임위 출결(공개된 달까지) ----------
@@ -191,6 +210,7 @@ R['cmt_att'] = dict(기록=n2, **{kk: int(vv) for kk, vv in v2.items()}, 출석�
 gb = m.groupby(['위', 'date', '정당'])['상태'].agg(n='size', 결석=lambda q: (q == '결석').sum()).reset_index(); gb['r'] = gb['결석'] / gb['n']
 cb = gb[(gb['n'] >= 5) & (gb['r'] >= 0.5)]; R['cmt_att']['집단불참_회의'] = len(cb); R['cmt_att']['집단불참_정당'] = cb.groupby('정당').size().to_dict()
 T['위원회_집단불참'] = cb.sort_values('date').rename(columns={'위': '위원회', 'date': '날짜', 'n': '소속 위원 수', '결석': '무단결석', 'r': '결석 비율'})
+T['위원회_출결_정당별2'] = party_att(m, '정당').sort_values('연인원', ascending=False).reset_index()
 for key, col in [('위원회_출결_위원회별', '위'), ('위원회_출결_정당별', '정당')]:
     t = m.groupby(col).agg(기록=('상태', 'size'), 출석=('상태', lambda q: (q == '출석').sum()), 무단결석=('상태', lambda q: (q == '결석').sum()),
                            청가=('상태', lambda q: (q == '청가').sum()), 집단불참결석=('집단결석', 'sum'))

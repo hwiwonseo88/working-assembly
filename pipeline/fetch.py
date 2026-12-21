@@ -191,11 +191,14 @@ if __name__ == '__main__':
     try:
         call('TVBPMBILL11', {'AGE': '22'}, 1, 1)
     except ApiError as e:
-        sys.exit(f'국회 API 접속 시험 실패: {e}')
-    bills()
-    meetings()
-    members()
-    votes()
+        # 국회 서버가 잠깐 멈춘 날은 전날 받은 자료로 사이트를 그대로 만든다
+        print(f'::warning::국회 API 접속 실패, 이전 자료로 계속합니다: {e}')
+        sys.exit(0)
+    for step in (bills, meetings, members, votes):
+        try:
+            step()
+        except Exception as e:
+            print(f'::warning::{step.__name__} 받기 실패, 이 부분은 이전 자료를 씁니다: {e}')
     json.dump({'fetched_at': pd.Timestamp.now(tz='Asia/Seoul').strftime('%Y-%m-%d %H:%M')},
               open(os.path.join(RAW, 'fetched.json'), 'w'), ensure_ascii=False)
     print('완료')
