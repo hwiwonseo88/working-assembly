@@ -151,6 +151,12 @@ page = f"""<!DOCTYPE html>
 <html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>국회의원 근태관리 | 22대 국회</title>
 <meta name="description" content="22대 국회의 회의와 출석, 입법, 본회의 표결, 세비, 의원별 기록을 국회 공개자료로 매일 계산합니다.">
+<meta property="og:type" content="website"><meta property="og:url" content="https://hwiwonseo88.github.io/working-assembly/">
+<meta property="og:title" content="국회의원 근태관리 | 22대 국회">
+<meta property="og:description" content="22대 국회의 회의와 출석, 입법, 본회의 표결, 세비, 의원별 기록을 국회 공개자료로 매일 계산합니다.">
+<meta property="og:image" content="https://hwiwonseo88.github.io/working-assembly/og.png"><meta property="og:image:width" content="1200"><meta property="og:image:height" content="630">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" type="image/png" href="favicon.png"><link rel="apple-touch-icon" href="icon-180.png">
 <style>
 :root{{--ink:#1d2430;--mut:#5b6573;--line:#e3e6ea;--bg:#f7f8fa;--acc:#1f4e79;--bar:#2f6fa8;--bg2:#dfe7f0;--warn:#b3261e}}
 *{{box-sizing:border-box}} body{{margin:0;font-family:'Pretendard','Noto Sans KR','Apple SD Gothic Neo','Malgun Gothic',sans-serif;color:var(--ink);background:#fff;line-height:1.6}}
@@ -269,5 +275,9 @@ document.querySelectorAll('table.sortable thead tr:last-child th').forEach((th,i
 </script>
 </body></html>"""
 open(os.path.join(SITE, 'index.html'), 'w', encoding='utf-8').write(page)
+import shutil
+for _f in ('og.png', 'favicon.png', 'icon-180.png'):
+    _src = os.path.join(ROOT, 'data', 'assets', _f)
+    if os.path.exists(_src): shutil.copy(_src, os.path.join(SITE, _f))
 json.dump(R, open(os.path.join(SITE, 'figures.json'), 'w'), ensure_ascii=False, indent=1)
 print('site ok')
